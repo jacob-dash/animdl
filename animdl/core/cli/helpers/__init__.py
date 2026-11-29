@@ -133,6 +133,7 @@ def safe_download_callback(
                     headers=stream.get("headers"),
                     preferred_quality=quality,
                     subtitles=stream.get("subtitle"),
+                    hls_segment_extensions=stream.get("hls_segment_extensions"),
                     **kwargs,
                 )
                 return SafeCaseEnum.DOWNLOADED, None

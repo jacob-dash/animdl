@@ -195,6 +195,13 @@ This project posses powerful commands and arguments to aid them, there are **man
 
 ## Providers
 
+Miruro is the default provider for title searches. Use `animdl search -p miruro "Frieren"`
+or `animdl stream -r 1 "miruro:Frieren"` to select it explicitly.
+Miruro's HLS streams work with mpv and LibreWolf and require FFmpeg for downloads.
+The LibreWolf player uses bundled hls.js 1.7.4 (Apache-2.0, see `hls.LICENSE`)
+and a private loopback relay for playlists, segments, and subtitles that need
+provider headers. The relay exits two minutes after the player tab closes.
+
 Please head to [animdl's official provider benchmarks](https://github.com/justfoolingaround/animdl-provider-benchmarks).
 
 The images in that repository are automatically updated every few hours, hence, please be aware that the developers already know what's broken.

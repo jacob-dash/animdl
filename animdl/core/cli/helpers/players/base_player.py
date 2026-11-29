@@ -47,6 +47,7 @@ import subprocess
 
 
 class BasePlayer:
+    wait_for_next = False
 
     opts_spec: dict
     optimisation_args: tuple

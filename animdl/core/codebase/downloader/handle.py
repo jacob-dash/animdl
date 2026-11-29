@@ -354,7 +354,11 @@ def handle_download(
         )
         extension = DEFAULT_MEDIA_EXTENSION
 
-    if extension == "mpd":
+    hls_segment_extensions = opts.get("hls_segment_extensions")
+    use_ffmpeg = hls_segment_extensions or (
+        FFMPEG_USE_FOR_DOWNLOADS and extension in FFMPEG_EXTENSIONS and has_ffmpeg()
+    )
+    if extension == "mpd" or use_ffmpeg:
         expected_download_path = expected_download_path.with_suffix(f".mkv")
     else:
         expected_download_path = expected_download_path.with_suffix(f".{extension}")
@@ -365,7 +369,10 @@ def handle_download(
 
     expected_download_path.parent.mkdir(parents=True, exist_ok=True)
 
-    if FFMPEG_USE_FOR_DOWNLOADS and (extension in FFMPEG_EXTENSIONS and has_ffmpeg()):
+    if hls_segment_extensions and not has_ffmpeg():
+        raise RuntimeError("FFmpeg is required to download this HLS stream.")
+
+    if use_ffmpeg:
         return_code = ffmpeg_download(url, headers, expected_download_path, **opts)
 
         if return_code:
