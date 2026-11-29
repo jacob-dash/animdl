@@ -8,7 +8,7 @@ class MPVDefaultPlayer(BasePlayer):
     optimisation_args = [
         "--force-window=immediate",
     ]
-    headers_joiner = "\r\n"
+    headers_joiner = ","
 
     if platform == "win32":
         path_joiner = ";"
@@ -32,17 +32,24 @@ class MPVDefaultPlayer(BasePlayer):
         opts=None,
         chapters=None,
         audio_tracks=None,
+        hls_segment_extensions=None,
         **kwargs,
     ):
         args = (self.executable, *self.args, stream_url)
 
-        if audio_tracks is not None:
+        if audio_tracks:
             args += (
                 f"{self.opts_spec['audios']}={self.path_joiner.join(audio_tracks)}",
             )
 
         if opts is not None:
             args += tuple(opts)
+
+        if hls_segment_extensions:
+            args += (
+                f"--demuxer-lavf-o-add=allowed_extensions=%{len(hls_segment_extensions)}%{hls_segment_extensions}",
+                "--demuxer-lavf-o-add=extension_picky=0",
+            )
 
         if headers is not None:
             args += (
@@ -55,7 +62,7 @@ class MPVDefaultPlayer(BasePlayer):
                 f"{self.opts_spec['media-title']}={title}",
             )
 
-        if subtitles is not None:
+        if subtitles:
             args += (
                 f"{self.opts_spec['subtitles']}={self.path_joiner.join(subtitles)}",
             )

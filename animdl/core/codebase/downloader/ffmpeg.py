@@ -48,15 +48,25 @@ def iter_audio(stderr):
         A generator, that is made for sorting and sending to another generator.
         """
         for match in regex.finditer(
-            rb"Stream #(\d+):([\d()]+): Audio:.+ (\d+) Hz", stderr
+            rb"Stream #(\d+):(\d+)[^:\r\n]*: Audio:[^\r\n]+ (\d+) Hz", stderr
         ):
             program, stream_id, freq = (_.decode() for _ in match.groups())
-            yield f"{program}:a:{stream_id}", int(freq)
+            yield f"{program}:{stream_id}", int(freq)
 
     yield from sorted(it(), key=lambda x: x[1], reverse=True)
 
 
-def analyze_stream(logger: logging.Logger, url: str, headers: dict):
+def hls_input_options(segment_extensions):
+    if not segment_extensions:
+        return []
+    return [
+        "-protocol_whitelist", "http,https,tcp,tls,crypto",
+        "-allowed_extensions", segment_extensions,
+        "-extension_picky", "0",
+    ]
+
+
+def analyze_stream(logger: logging.Logger, url: str, headers: dict, input_options=()):
     """
     Converts the output of `ffmpeg -i $URL` to a partial stream info default dict.
 
@@ -77,7 +87,7 @@ def analyze_stream(logger: logging.Logger, url: str, headers: dict):
             ("-headers", "\r\n".join("{}:{}".format(k, v) for k, v in headers.items()))
         )
 
-    args.extend(("-i", url))
+    args.extend((*input_options, "-i", url))
 
     logger.debug("Calling PIPE child process for ffmpeg: {}".format(args))
     process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -105,7 +115,7 @@ def iter_quality(quality_dict):
     for programs, streams in quality_dict.get("streams", {}).items():
         for stream, stream_info in streams.items():
             yield {
-                "video": f"{programs}:v:{stream}",
+                "video": f"{programs}:{stream}",
                 "audio": (stream_info.get("audio") or [[None]])[0][0],
                 "quality": stream_info.get("quality"),
             }
@@ -205,7 +215,8 @@ def ffmpeg_download(
     logger = logging.getLogger(f"ffmpeg[{expected_download_path.name}]")
     logger.debug("Using ffmpeg to download content.")
 
-    stream_info = analyze_stream(logger, url, headers)
+    input_options = hls_input_options(opts.get("hls_segment_extensions"))
+    stream_info = analyze_stream(logger, url, headers, input_options)
 
     expected_download_path.unlink(missing_ok=True)
 
@@ -216,7 +227,9 @@ def ffmpeg_download(
             ("-headers", "\r\n".join("{}:{}".format(k, v) for k, v in headers.items()))
         )
 
-    args.extend(("-i", url, "-c", "copy", expected_download_path.as_posix()))
+    args.extend(
+        (*input_options, "-i", url, "-c", "copy")
+    )
 
     qualities = list(iter_quality(stream_info))
     ffmpeg_video = sorted(
@@ -230,8 +243,8 @@ def ffmpeg_download(
     if ffmpeg_video["video"]:
         ffmpeg_args.extend(("-map", ffmpeg_video["video"]))
 
-    if ffmpeg_video["audio"]:
-        ffmpeg_args.extend(("-map", ffmpeg_video["audio"]))
+    ffmpeg_args.extend(("-map", ffmpeg_video["audio"] or "0:a:0?"))
+    ffmpeg_args.append(expected_download_path.as_posix())
 
     logger.debug(f"Calling PIPE child process for ffmpeg: {ffmpeg_args}")
 
@@ -241,7 +254,10 @@ def ffmpeg_download(
     )
 
     if log_level > 20:
-        return child.wait()
+        _, stderr = child.communicate()
+        if child.returncode and stderr:
+            logger.error("%s", stderr.decode(errors="replace").splitlines()[-1])
+        return child.returncode
 
     return ffmpeg_to_tqdm(
         logger,

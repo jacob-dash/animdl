@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>AnimDL</title>
+<style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #090a0d; color: #f5f6fa; font: 14px system-ui, sans-serif; }
+    /* Use the whole browser viewport in normal playback as well as fill mode. */
+    #player { position: relative; width: 100%; height: 100vh; height: 100dvh; margin: 0; background: #000; overflow: hidden; --accent: #a89cff; }
+    #player.browser-fill { position: fixed; inset: 0; }
+    video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
+    video::cue { background: #000b; color: white; }
+    .libassjs-canvas-parent { position: absolute !important; inset: 0; pointer-events: none; z-index: 3; }
+    #controls, #status { z-index: 2; }
+    .popover { z-index: 4; }
+    #status { position: absolute; top: 24px; left: 24px; right: 24px; margin: 0; pointer-events: none; text-shadow: 0 2px 8px #000; }
+    #status:empty { display: none; }
+    #controls { position: absolute; inset: auto 0 0; padding: 56px 24px 18px; background: linear-gradient(transparent, #000b 45%, #000e); transition: opacity .2s, transform .2s; }
+    .control-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    button { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 8px; border: 0; border-radius: 12px; background: transparent; color: inherit; cursor: pointer; transition: background .15s, transform .15s; }
+    button:hover { background: #ffffff20; }
+    button:active { transform: scale(.94); }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    button[aria-pressed="true"], button[aria-expanded="true"] { color: var(--accent); background: #a89cff20; }
+    button svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+    #play { background: #f5f6fa; color: #101116; width: 44px; height: 44px; border-radius: 50%; margin-right: 4px; }
+    #play:hover { background: #dcd6ff; }
+    #seek { display: block; width: 100%; margin: 0 0 12px; }
+    input[type="range"] { appearance: none; height: 4px; border-radius: 8px; background: linear-gradient(to right, var(--accent) var(--progress, 0%), #ffffff38 var(--progress, 0%)); cursor: pointer; accent-color: var(--accent); }
+    input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: #fff; }
+    input[type="range"]::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; border: 0; border-radius: 50%; background: #fff; }
+    input:disabled { cursor: default; opacity: .4; }
+    #time { margin: 0 auto 0 8px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; color: #e0e1e6; }
+    #volume { width: 76px; --progress: 100%; margin: 0 10px 0 0; }
+    .popover { position: absolute; bottom: 104px; right: 24px; width: 260px; max-width: calc(100% - 32px); padding: 18px; background: #191a22f5; border: 1px solid #ffffff20; border-radius: 16px; box-shadow: 0 12px 48px #0008; backdrop-filter: blur(20px); }
+    .popover[hidden] { display: none; }
+    .popover h2 { font-size: 14px; margin: 0 0 16px; }
+    .popover label { display: block; color: #bfc1ce; font-size: 12px; margin-bottom: 8px; }
+    select { width: 100%; padding: 10px; border: 1px solid #ffffff20; border-radius: 8px; background: #292a35; color: #fff; font: inherit; }
+    #player.idle { cursor: none; }
+    #player.idle #controls { opacity: 0; transform: translateY(10px); pointer-events: none; }
+    @media (max-width: 560px) { #controls { padding: 40px 12px 12px; } .control-row { gap: 2px; } #volume { display: none; } #time { font-size: 11px; margin-left: 4px; } button { width: 34px; height: 36px; padding: 6px; } .popover { right: 12px; bottom: 92px; } }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<main id="player" class="video-player" aria-label="AnimDL video player">
+    <video autoplay playsinline></video>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div id="controls" role="group" aria-label="Video controls">
+        <input id="seek" type="range" aria-label="Seek" min="0" value="0" step="any" disabled>
+        <div class="control-row">
+            <button id="play" type="button" aria-label="Play" title="Play (Space)"></button>
+            <button id="back" type="button" aria-label="Back 10 seconds" title="Back 10 seconds (Left)"></button>
+            <button id="forward" type="button" aria-label="Forward 10 seconds" title="Forward 10 seconds (Right)"></button>
+            <span id="time">0:00 / 0:00</span>
+            <button id="mute" type="button" aria-label="Mute" title="Mute (M)"></button>
+            <input id="volume" type="range" aria-label="Volume" min="0" max="1" value="1" step="0.05">
+            <button id="caption-toggle" type="button" aria-label="Subtitles" title="Subtitles" aria-expanded="false" aria-controls="caption-menu"></button>
+            <button id="settings" type="button" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="settings-menu"></button>
+            <button id="fill" type="button" aria-label="Fill window" title="Fill window (F)" aria-pressed="false"></button>
+        </div>
+    </div>
+    <section id="settings-menu" class="popover" aria-label="Settings" hidden>
+        <h2>Playback settings</h2>
+        <label for="speed">Speed</label>
+        <select id="speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option selected value="1">Normal</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option></select>
+    </section>
+    <section id="caption-menu" class="popover" aria-label="Subtitles" hidden>
+        <h2>Subtitles</h2>
+        <label for="captions">Track</label>
+        <select id="captions"><option value="off">Off</option><option value="file">Load subtitle file…</option></select>
+        <input id="caption-file" type="file" accept=".vtt,.srt,.ass,.ssa" hidden>
+    </section>
+</main>
+<script src="hls.min.js"></script>
+<script src="ass/subtitles-octopus.js"></script>
+<script>
+    const player = document.querySelector('#player');
+    const video = player.querySelector('video');
+    const status = player.querySelector('#status');
+    const play = player.querySelector('#play');
+    const seek = player.querySelector('#seek');
+    const time = player.querySelector('#time');
+    const mute = player.querySelector('#mute');
+    const volume = player.querySelector('#volume');
+    const fill = player.querySelector('#fill');
+    const captions = player.querySelector('#captions');
+    const captionFile = player.querySelector('#caption-file');
+    const tracks = [];
+    let selectedTrack = 'off';
+    let hls = null;
+    let assRenderer = null;
+    let captionResizeTimer;
+    new ResizeObserver(() => {
+        clearTimeout(captionResizeTimer);
+        // The renderer resizes its canvas asynchronously. Repaint after that
+        // resize even when a paused video produces no further timeupdate.
+        captionResizeTimer = setTimeout(() => assRenderer?.setCurrentTime(video.currentTime), 180);
+    }).observe(video);
+    window.addEventListener('pagehide', () => assRenderer?.dispose(), {once: true});
+    const captionLines = new WeakMap();
+    function placeCaptions() {
+        const visible = !player.classList.contains('idle');
+        for (const track of video.textTracks) {
+            if (!['subtitles', 'captions'].includes(track.kind) || !track.cues) continue;
+            for (const cue of track.cues) {
+                if (!captionLines.has(cue)) captionLines.set(cue, cue.line);
+                if (captionLines.get(cue) === 'auto') cue.line = visible ? -4 : 'auto';
+            }
+        }
+    }
+    // Inline SVGs keep controls crisp without an icon font or network requests.
+    const icons = {
+        play: '<path d="m9 5 11 7-11 7Z" fill="currentColor" stroke="none"/>',
+        pause: '<path d="M8 5v14M16 5v14" stroke-width="4"/>',
+        back: '<path d="M3 9a9 9 0 1 1 0 6M3 3v6h6"/><text x="12" y="16" text-anchor="middle" font-size="9" font-family="system-ui" fill="currentColor" stroke="none">10</text>',
+        forward: '<path d="M21 9a9 9 0 1 0 0 6M21 3v6h-6"/><text x="12" y="16" text-anchor="middle" font-size="9" font-family="system-ui" fill="currentColor" stroke="none">10</text>',
+        volume: '<path d="M11 4 6 8H3v8h3l5 4ZM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/>',
+        muted: '<path d="M11 4 6 8H3v8h3l5 4ZM16 9l6 6M22 9l-6 6"/>',
+        captions: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M10 9a3 3 0 1 0 0 6M19 9a3 3 0 1 0 0 6"/>',
+        settings: '<path d="m10 3-.6 2.2-2 .9-2.1-.6-2 3.5 1.6 1.6v2.8L3.3 15l2 3.5 2.1-.6 2 .9.6 2.2h4l.6-2.2 2-.9 2.1.6 2-3.5-1.6-1.6v-2.8L20.7 9l-2-3.5-2.1.6-2-.9L14 3Z"/><circle cx="12" cy="12" r="3"/>',
+        fill: '<path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/>',
+        shrink: '<path d="M3 8h5V3M21 8h-5V3M16 21v-5h5M8 21v-5H3"/>',
+    };
+    function icon(button, name) { button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${icons[name]}</svg>`; }
+    for (const [id, name] of [['play','play'],['back','back'],['forward','forward'],['mute','volume'],['caption-toggle','captions'],['settings','settings'],['fill','fill']]) icon(player.querySelector('#' + id), name);
+    function setFill(active) {
+        player.classList.toggle('browser-fill', active);
+        fill.setAttribute('aria-pressed', String(active));
+        icon(fill, active ? 'shrink' : 'fill');
+        fill.title = (active ? 'Exit window fill' : 'Fill window') + ' (F)';
+        fill.setAttribute('aria-label', active ? 'Exit window fill' : 'Fill window');
+        if (active && !document.title.startsWith('[Window Video] ')) document.title = '[Window Video] ' + document.title;
+        if (!active) document.title = document.title.replace(/^\[Window Video\] /, '');
+    }
+    fill.addEventListener('click', () => setFill(!player.classList.contains('browser-fill')));
+    setFill(true);
+    function closeMenus() {
+        for (const id of ['settings', 'caption-toggle']) {
+            const button = player.querySelector('#' + id);
+            player.querySelector('#' + button.getAttribute('aria-controls')).hidden = true;
+            button.setAttribute('aria-expanded', 'false');
+        }
+    }
+    for (const id of ['settings', 'caption-toggle']) {
+        const button = player.querySelector('#' + id);
+        button.addEventListener('click', () => {
+            const open = button.getAttribute('aria-expanded') !== 'true';
+            closeMenus();
+            player.querySelector('#' + button.getAttribute('aria-controls')).hidden = !open;
+            button.setAttribute('aria-expanded', String(open));
+            wake();
+        });
+    }
+    document.addEventListener('click', event => {
+        if (!event.target.closest('.popover, #settings, #caption-toggle')) closeMenus();
+    });
+    let idleTimer;
+    function wake() {
+        clearTimeout(idleTimer);
+        const wasIdle = player.classList.contains('idle');
+        player.classList.remove('idle');
+        if (wasIdle) placeCaptions();
+        if (!video.paused && !video.ended) idleTimer = setTimeout(() => {
+            if (!player.querySelector('button[aria-expanded="true"], :focus-visible')) {
+                player.classList.add('idle');
+                placeCaptions();
+            }
+        }, 2600);
+    }
+    for (const event of ['pointermove', 'pointerdown', 'focusin', 'focusout', 'keydown']) player.addEventListener(event, wake);
+    function addTrack(label, load, extra = {}) {
+        const index = tracks.push({label, load, ...extra}) - 1;
+        const option = new Option(label, String(index));
+        tracks[index].option = option;
+        captions.add(option, captions.options[captions.options.length - 1]);
+        return String(index);
+    }
+
+    function trackLabel(entry, fallback) {
+        let language = entry.language || entry.lang || '';
+        try { if (language) language = new Intl.DisplayNames(['en'], {type: 'language'}).of(language); } catch {}
+        const label = entry.label || entry.name || '';
+        return label && language && !label.toLowerCase().includes(language.toLowerCase())
+            ? `${label} (${language})` : label || language || fallback;
+    }
+    function syncStreamTracks() {
+        if (hls) {
+            for (const track of tracks.filter(track => track.hlsKey)) track.option.hidden = true;
+            hls.subtitleTracks.forEach((entry, index) => {
+                const key = JSON.stringify([entry.groupId, entry.name, entry.lang]);
+                let track = tracks.find(track => track.hlsKey === key);
+                if (!track) {
+                    track = tracks[Number(addTrack(trackLabel(entry, `Subtitle ${index + 1}`), null, {hlsKey: key}))];
+                }
+                track.hlsIndex = index;
+                track.option.hidden = false;
+            });
+        }
+        for (const native of video.textTracks) {
+            if (!['subtitles', 'captions'].includes(native.kind)) continue;
+            if (tracks.some(track => track.element?.track === native || track.native === native)) continue;
+            // hls.js also creates native TextTracks for its manifest entries.
+            // Those must be selected through hls.subtitleTrack to fetch cues.
+            if (hls?.subtitleTracks.some(track => track.name === native.label && (track.lang || '') === (native.language || ''))) continue;
+            addTrack(trackLabel(native, 'Embedded captions'), null, {native});
+            native.addEventListener('cuechange', placeCaptions);
+            native.mode = 'disabled';
+        }
+    }
+    video.textTracks.addEventListener('addtrack', () => queueMicrotask(syncStreamTracks));
+    video.addEventListener('loadedmetadata', syncStreamTracks);
+    function subtitleVtt(text) {
+        text = text.replace(/^\uFEFF/, '').trimStart().replace(/\r\n?/g, '\n');
+        if (!/^WEBVTT(?:\s|$)/.test(text)) text = 'WEBVTT\n\n' + text.replace(
+            /^(\d{2}:\d{2}:\d{2}),(\d{3})(\s+-->\s+\d{2}:\d{2}:\d{2}),(\d{3})/gm, '$1.$2$3.$4');
+        if (!/\d{2}:\d{2}[.:]\d{3}\s+-->\s+/.test(text)) throw new Error('No supported subtitle cues');
+        return text;
+    }
+    async function selectTrack(value) {
+        selectedTrack = value;
+        captions.value = value;
+        if (assRenderer) { assRenderer.dispose(); assRenderer = null; }
+        const cc = player.querySelector('#caption-toggle');
+        cc.setAttribute('aria-pressed', 'false');
+        if (hls) { hls.subtitleDisplay = false; hls.subtitleTrack = -1; }
+        for (const native of video.textTracks) native.mode = 'disabled';
+        status.textContent = '';
+        if (value === 'off') return;
+        const track = tracks[Number(value)];
+        try {
+            if (!track || track.option.hidden) throw new Error('Track unavailable');
+            if (track.hlsKey) {
+                hls.subtitleDisplay = true;
+                hls.subtitleTrack = track.hlsIndex;
+                cc.setAttribute('aria-pressed', 'true');
+                return;
+            }
+            if (track.native) {
+                track.native.mode = 'showing';
+                placeCaptions();
+                cc.setAttribute('aria-pressed', 'true');
+                return;
+            }
+            if (!track.element) {
+                status.textContent = 'Loading subtitles…';
+                const text = await track.load();
+                if (selectedTrack !== value) return;
+                if (/^\s*\[(Script Info|V4\+? Styles|Events)\]/mi.test(text)) {
+                    await new Promise((resolve, reject) => {
+                        const timeout = setTimeout(() => reject(new Error('ASS renderer timed out')), 20000);
+                        assRenderer = new SubtitlesOctopus({video, subContent: text,
+                            workerUrl: new URL('ass/subtitles-octopus-worker.js', location.href).href,
+                            onReady: () => { clearTimeout(timeout); resolve(); },
+                            onError: error => { clearTimeout(timeout); reject(error); },
+                        });
+                    });
+                    if (selectedTrack !== value) return;
+                    assRenderer.setRate(video.playbackRate);
+                    assRenderer.setIsPaused(video.paused, video.currentTime);
+                    cc.setAttribute('aria-pressed', 'true');
+                    status.textContent = '';
+                    return;
+                }
+                const vtt = subtitleVtt(text);
+                const element = document.createElement('track');
+                element.kind = 'subtitles';
+                element.label = track.label;
+                element.srclang = track.language || '';
+                element.src = URL.createObjectURL(new Blob([vtt], {type: 'text/vtt'}));
+                track.element = element;
+                try {
+                    await new Promise((resolve, reject) => {
+                        const timeout = setTimeout(() => reject(new Error('Subtitle load timed out')), 12000);
+                        element.onload = () => { clearTimeout(timeout); resolve(); };
+                        element.onerror = () => { clearTimeout(timeout); reject(new Error('Subtitle load failed')); };
+                        video.append(element);
+                        element.track.mode = 'hidden';
+                    });
+                    if (!element.track.cues?.length) throw new Error('Subtitle track is empty');
+                } catch (error) {
+                    element.remove();
+                    URL.revokeObjectURL(element.src);
+                    track.element = null;
+                    throw error;
+                }
+            }
+            if (selectedTrack !== value) { track.element.track.mode = 'disabled'; return; }
+            track.element.track.mode = 'showing';
+            placeCaptions();
+            cc.setAttribute('aria-pressed', 'true');
+            status.textContent = '';
+        } catch {
+            if (selectedTrack !== value) return;
+            selectTrack('off');
+            status.textContent = 'Could not load this subtitle track. Try another track or load a subtitle file.';
+        }
+    }
+
+    captions.addEventListener('change', () => {
+        if (captions.value === 'file') {
+            captions.value = selectedTrack;
+            captionFile.click();
+        } else {
+            selectTrack(captions.value);
+        }
+    });
+    captionFile.addEventListener('change', () => {
+        const file = captionFile.files[0];
+        if (file) selectTrack(addTrack(file.name, () => file.text()));
+        captionFile.value = '';
+    });
+
+
+    function togglePlayback() {
+        if (video.paused || video.ended) video.play().catch(() => { status.textContent = 'Press Play to start this video.'; });
+        else video.pause();
+    }
+    function skip(seconds) {
+        if (!seek.disabled) video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + seconds));
+    }
+    play.addEventListener('click', togglePlayback);
+    player.querySelector('#speed').addEventListener('change', event => { video.playbackRate = Number(event.target.value); });
+    player.querySelector('#back').addEventListener('click', () => skip(-10));
+    player.querySelector('#forward').addEventListener('click', () => skip(10));
+    let clickTimer;
+    video.addEventListener('click', event => {
+        clearTimeout(clickTimer);
+        if (event.detail === 1) clickTimer = setTimeout(togglePlayback, 250);
+    });
+    video.addEventListener('dblclick', () => {
+        clearTimeout(clickTimer);
+        fill.click();
+    });
+    for (const event of ['play', 'pause', 'ended']) video.addEventListener(event, () => {
+        const paused = video.paused || video.ended;
+        icon(play, paused ? 'play' : 'pause');
+        play.setAttribute('aria-label', paused ? 'Play' : 'Pause');
+        play.title = (paused ? 'Play' : 'Pause') + ' (Space)';
+        wake();
+    });
+    function progress(input) {
+        const max = Number(input.max) || 1;
+        input.style.setProperty('--progress', `${Math.max(0, Math.min(100, Number(input.value) / max * 100))}%`);
+    }
+    const format = seconds => {
+        seconds = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+        const h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60;
+        return `${h ? h + ':' + String(m).padStart(2, '0') : m}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+    };
+    for (const event of ['durationchange', 'timeupdate']) video.addEventListener(event, () => {
+        time.textContent = `${format(video.currentTime)} / ${format(video.duration)}`;
+        seek.disabled = !Number.isFinite(video.duration) || video.duration <= 0;
+        if (!seek.disabled) { seek.max = video.duration; seek.value = video.currentTime; }
+        seek.setAttribute('aria-valuetext', format(video.currentTime));
+        progress(seek);
+    });
+    seek.addEventListener('input', () => { video.currentTime = seek.valueAsNumber; progress(seek); });
+    mute.addEventListener('click', () => { video.muted = !video.muted; });
+    volume.addEventListener('input', () => { video.volume = volume.valueAsNumber; video.muted = false; });
+    video.addEventListener('volumechange', () => {
+        volume.value = video.muted ? 0 : video.volume;
+        const silent = video.muted || video.volume === 0;
+        icon(mute, silent ? 'muted' : 'volume');
+        mute.setAttribute('aria-label', silent ? 'Unmute' : 'Mute');
+        mute.title = (silent ? 'Unmute' : 'Mute') + ' (M)';
+        progress(volume);
+    });
+    document.addEventListener('keydown', event => {
+        if (event.ctrlKey || event.altKey || event.metaKey) return;
+        if (event.key === 'Escape') {
+            closeMenus();
+            setFill(false);
+            wake();
+            return;
+        }
+        if (event.target.closest('input,select,button,textarea,[contenteditable="true"]')) return;
+        switch (event.key.toLowerCase()) {
+            case ' ': case 'k': togglePlayback(); break;
+            case 'arrowleft': skip(-10); break;
+            case 'arrowright': skip(10); break;
+            case 'm': video.muted = !video.muted; break;
+            case 'f': fill.click(); break;
+            default: return;
+        }
+        event.preventDefault(); wake();
+    });
+    video.addEventListener('waiting', () => { status.textContent = 'Buffering…'; });
+    video.addEventListener('playing', () => { status.textContent = ''; });
+    try {
+        const fragment = decodeURIComponent(location.hash.slice(1));
+        const media = fragment.startsWith('{') ? JSON.parse(fragment) : {url: fragment};
+        if (typeof media.title === 'string' && media.title.trim()) document.title = media.title;
+        const source = new URL(media.url);
+        if (source.protocol !== 'http:' && source.protocol !== 'https:') throw new Error();
+        if (media.heartbeat) {
+            setInterval(() => fetch(media.heartbeat).catch(() => {}), 30000);
+        }
+        if (media.hls && window.Hls?.isSupported()) {
+            hls = new Hls();
+            hls.subtitleDisplay = false;
+            hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => queueMicrotask(syncStreamTracks));
+            hls.loadSource(source.href);
+            hls.attachMedia(video);
+            hls.on(Hls.Events.ERROR, (_event, data) => {
+                if (data.fatal) status.textContent = 'LibreWolf could not load this stream. Try another source in AnimDL.';
+            });
+            window.addEventListener('pagehide', () => hls.destroy(), {once: true});
+        } else if (media.hls && !video.canPlayType('application/vnd.apple.mpegurl')) {
+            status.textContent = 'This browser does not support HLS playback.';
+        } else {
+            video.src = source.href;
+        }
+        for (const [index, item] of (media.subtitle_tracks?.length ? media.subtitle_tracks : media.subtitles || []).entries()) {
+            const entry = typeof item === 'string' ? {url: item} : item;
+            const url = entry?.url && URL.canParse(entry.url, source) ? new URL(entry.url, source) : null;
+            if (!url || !['http:', 'https:'].includes(url.protocol)) continue;
+            const filename = decodeURIComponent(url.pathname.split('/').pop() || '').replace(/\.(vtt|srt)$/i, '');
+            const label = trackLabel(entry, /^\d+$/.test(filename) ? `Subtitle ${index + 1}` : filename || `Subtitle ${index + 1}`);
+            addTrack(label, async () => {
+                const response = await fetch(url);
+                if (!response.ok) throw new Error('Subtitle request failed');
+                return response.text();
+            }, {language: entry.language || ''});
+        }
+    } catch {
+        status.textContent = 'Open an HTTP or HTTPS stream from AnimDL.';
+    }
+    video.addEventListener('error', () => {
+        status.textContent = 'LibreWolf could not load this video.';
+    });
+</script>
+</html>

@@ -11,6 +11,7 @@ from animdl.utils.powertools import ctx
 
 from ...codebase.helpers import uwu
 from ...codebase.providers.kamyroll.api import get_api
+from ...codebase.providers.miruro import search_miruro
 from ...config import (
     ALLANIME,
     ANIMEKAIZOKU,
@@ -224,6 +225,7 @@ provider_searcher_mapping = {
     "haho": search_haho,
     "hentaistream": search_h_ntai_stream,
     "marin": search_marin,
+    "miruro": search_miruro,
     "twist": search_twist,
     "yugen": search_yugen,
     "zoro": search_zoro,

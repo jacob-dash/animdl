@@ -51,7 +51,7 @@ CONFIGURATION_FILE_PATH = get_existent_path(
 )
 
 DEFAULT_CONFIG = {
-    "default_provider": "allanime",
+    "default_provider": "miruro",
     "site_urls": {
         "9anime": "https://aniwave.to/",
         "allanime": "https://allanime.to/",
@@ -69,6 +69,7 @@ DEFAULT_CONFIG = {
         "hentaistream": "https://hstream.moe/",
         "kamyroll_api": "https://kamyroll.herokuapp.com/",
         "marin": "https://marin.moe/",
+        "miruro": "https://miruro.cx/",
         "twist": "https://twist.moe/",
         "yugen": "https://yugenanime.ro/",
         "zoro": "https://aniwatch.to/",
@@ -152,6 +153,7 @@ KAWAIIFU = SITE_URLS.get("kawaiifu")
 KAMYROLL_API = SITE_URLS.get("kamyroll_api")
 GOGOANIME = SITE_URLS.get("gogoanime")
 MARIN = SITE_URLS.get("marin")
+MIRURO = SITE_URLS.get("miruro")
 HAHO = SITE_URLS.get("haho")
 HENTAISTREAM = SITE_URLS.get("hentaistream")
 TWIST = SITE_URLS.get("twist")

@@ -141,6 +141,8 @@ def animdl_stream(
 
                         if log_level <= logging.DEBUG:
                             playing = click.confirm("Retry stream url extraction?")
+                        else:
+                            playing = False
 
                         continue
 
@@ -209,8 +211,10 @@ def animdl_stream(
                                 title=media_title,
                                 headers=headers,
                                 subtitles=selection.get("subtitle", []),
+                                subtitle_tracks=selection.get("subtitle_tracks", []),
                                 chapters=chapters,
                                 audio_tracks=selection.get("audio_tracks", []),
+                                hls_segment_extensions=selection.get("hls_segment_extensions"),
                             )
 
                             if DISCORD_PRESENCE:
@@ -234,3 +238,7 @@ def animdl_stream(
                             continue
 
                     playing = False
+
+                if streamer.wait_for_next and count < total:
+                    if not click.confirm("Open the next episode in the browser?"):
+                        break
