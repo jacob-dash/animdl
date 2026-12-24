@@ -199,7 +199,7 @@
             });
         }
         for (const native of video.textTracks) {
-            if (!['subtitles', 'captions'].includes(native.kind)) continue;
+            if (!['subtitles', 'captions'].includes(native.kind) || leftOver.has(native)) continue;
             if (tracks.some(track => track.element?.track === native || track.native === native)) continue;
             // hls.js also creates native TextTracks for its manifest entries.
             // Those must be selected through hls.subtitleTrack to fetch cues.
@@ -321,7 +321,9 @@
         if (!seek.disabled) video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + seconds));
     }
     play.addEventListener('click', togglePlayback);
-    player.querySelector('#speed').addEventListener('change', event => { video.playbackRate = Number(event.target.value); });
+    player.querySelector('#speed').addEventListener('change', event => {
+        video.defaultPlaybackRate = video.playbackRate = Number(event.target.value);   // the default: kept for the next video
+    });
     player.querySelector('#back').addEventListener('click', () => skip(-10));
     player.querySelector('#forward').addEventListener('click', () => skip(10));
     let clickTimer;
@@ -388,29 +390,66 @@
     });
     video.addEventListener('waiting', () => { status.textContent = 'Buffering…'; });
     video.addEventListener('playing', () => { status.textContent = ''; });
-    try {
-        const fragment = decodeURIComponent(location.hash.slice(1));
-        const media = fragment.startsWith('{') ? JSON.parse(fragment) : {url: fragment};
-        if (typeof media.title === 'string' && media.title.trim()) document.title = media.title;
-        const source = new URL(media.url);
-        if (source.protocol !== 'http:' && source.protocol !== 'https:') throw new Error();
-        if (media.heartbeat) {
-            setInterval(() => fetch(media.heartbeat).catch(() => {}), 30000);
+    // Playing one thing after another in the same page: the window (and its fullscreen), the volume, the speed and
+    // the subtitle language stay. The page around it, if there is one, calls loadMedia, unloadMedia and mediaMessage
+    // and listens for "mediafail" on #player; "mediaload" is sent for each new video.
+    let heartbeat = 0, recovered = 0, loaded = false;
+    const leftOver = new WeakSet();   // text tracks of an earlier video: the browser has no way to remove them
+    function failMedia(text, reason) {
+        status.textContent = text;
+        if (loaded) { loaded = false; player.dispatchEvent(new CustomEvent('mediafail', {detail: {reason}})); }
+    }
+    window.mediaMessage = text => { status.textContent = text; };
+    window.unloadMedia = (text = '') => {
+        loaded = false;
+        clearInterval(heartbeat);
+        closeMenus();
+        if (selectedTrack !== 'off') selectTrack('off');
+        if (hls) { hls.destroy(); hls = null; }
+        for (const track of tracks) {
+            track.option.remove();
+            if (track.element) { URL.revokeObjectURL(track.element.src); track.element.remove(); }
         }
+        tracks.length = 0;
+        video.removeAttribute('src');
+        video.load();
+        for (const native of video.textTracks) { native.mode = 'disabled'; leftOver.add(native); }
+        icon(play, 'play');
+        status.textContent = text;
+    };
+    // media: {url, hls, title, subtitle_tracks or subtitles, start: seconds, paused, heartbeat}
+    window.loadMedia = media => {
+        window.unloadMedia();
+        const source = new URL(media.url);
+        if (source.protocol !== 'http:' && source.protocol !== 'https:') throw new Error('Not a web address');
+        if (window.mediaAllowed && !window.mediaAllowed(media)) throw new Error('Not from this site');
+        if (typeof media.title === 'string' && media.title.trim()) document.title = media.title;
+        if (media.heartbeat) heartbeat = setInterval(() => fetch(media.heartbeat).catch(() => {}), 30000);
+        const start = Number.isFinite(media.start) && media.start > 0 ? media.start : 0;
+        video.autoplay = !media.paused;
+        loaded = true; recovered = 0;
         if (media.hls && window.Hls?.isSupported()) {
-            hls = new Hls();
+            // Starting at the right place: nothing from the beginning is fetched first.
+            const mine = hls = new Hls(start ? {startPosition: start} : {});
             hls.subtitleDisplay = false;
             hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => queueMicrotask(syncStreamTracks));
             hls.loadSource(source.href);
             hls.attachMedia(video);
             hls.on(Hls.Events.ERROR, (_event, data) => {
-                if (data.fatal) status.textContent = 'LibreWolf could not load this stream. Try another source in AnimDL.';
+                if (!data.fatal || mine !== hls) return;
+                // A piece the decoder could not take: rebuilding the buffer often gets past it.
+                if (data.type === Hls.ErrorTypes.MEDIA_ERROR && Date.now() - recovered > 10000) {
+                    recovered = Date.now();
+                    hls.recoverMediaError();
+                    return;
+                }
+                failMedia('LibreWolf could not load this stream. Try another source in AnimDL.', data.details);
             });
-            window.addEventListener('pagehide', () => hls.destroy(), {once: true});
         } else if (media.hls && !video.canPlayType('application/vnd.apple.mpegurl')) {
-            status.textContent = 'This browser does not support HLS playback.';
+            failMedia('This browser does not support HLS playback.', 'unsupported');
         } else {
             video.src = source.href;
+            if (start) video.addEventListener('loadedmetadata', () => { if (video.currentTime < 1) video.currentTime = start; }, {once: true});
         }
         for (const [index, item] of (media.subtitle_tracks?.length ? media.subtitle_tracks : media.subtitles || []).entries()) {
             const entry = typeof item === 'string' ? {url: item} : item;
@@ -424,11 +463,21 @@
                 return response.text();
             }, {language: entry.language || ''});
         }
-    } catch {
-        status.textContent = 'Open an HTTP or HTTPS stream from AnimDL.';
-    }
+        player.dispatchEvent(new CustomEvent('mediaload', {detail: {hls}}));
+    };
+    window.addEventListener('pagehide', () => hls?.destroy(), {once: true});
     video.addEventListener('error', () => {
-        status.textContent = 'LibreWolf could not load this video.';
+        if (hls) return;   // hls.js reports its own
+        failMedia('LibreWolf could not load this video.', 'video');
     });
+    const fragment = decodeURIComponent(location.hash.slice(1));
+    // In a frame without an address, the page around it says what to play.
+    if (fragment || window === window.parent) {
+        try {
+            window.loadMedia(fragment.startsWith('{') ? JSON.parse(fragment) : {url: fragment});
+        } catch {
+            status.textContent = 'Open an HTTP or HTTPS stream from AnimDL.';
+        }
+    }
 </script>
 </html>
