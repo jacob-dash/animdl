@@ -2,6 +2,7 @@
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -19,6 +20,10 @@ class Session:
     def __init__(self, ways=None, page=PAGE):
         self.ways, self.page, self.asked, self.lock = ways or {}, page, [], threading.Lock()
         self.busy, self.most, self.busy_hosts, self.shared_host = 0, 0, set(), False
+
+    @contextmanager
+    def stream(self, method, url, **kw):
+        yield self.get(url, **kw)
 
     def get(self, url, params=None, headers=None, timeout=None):
         request = httpx.Request("GET", url)
