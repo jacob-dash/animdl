@@ -47,6 +47,7 @@ AT_ONCE = 4         # sources asked at the same time, never two at one host
 SLOW = 2.5          # one that has not answered for this long no longer counts, so the next can start
 MOST_WAITING = 8    # but no more than this many are ever open
 CHECK_TIMEOUT = 10
+PLAYLIST_LIMIT = 4 * 1024 * 1024  # bytes; one that long is not a playlist
 
 
 def string_fields(literal):
@@ -140,18 +141,30 @@ def iter_sources(content, kind=None):
                         }
 
 
+def playlist(session, source):
+    """(a source's playlist, its address in the end), or None when it does not answer with one, soon and of a sane size."""
+    began, body = time.monotonic(), bytearray()
+    try:
+        with session.stream("GET", source["url"], headers=source["headers"], timeout=CHECK_TIMEOUT) as response:
+            response.raise_for_status()
+            for chunk in response.iter_bytes():
+                body += chunk
+                if len(body) > PLAYLIST_LIMIT or time.monotonic() - began > 2 * CHECK_TIMEOUT:
+                    return None
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        return None
+    text = body.decode("utf-8", "replace")
+    return (text, str(response.url)) if text.lstrip("\ufeff \r\n\t").startswith("#EXTM3U") else None
+
+
 def check_source(session, source):
     """The stream for a source that answers with a playlist, else None."""
     quality, master, base = source["quality"], None, None
     if source["form"] == "hls":
-        try:
-            response = session.get(source["url"], headers=source["headers"], timeout=CHECK_TIMEOUT)
-            response.raise_for_status()
-        except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        answer = playlist(session, source)
+        if answer is None:
             return None
-        master, base = response.text, str(response.url)
-        if not master.lstrip("\ufeff \r\n\t").startswith("#EXTM3U"):
-            return None
+        master, base = answer
         # Keep the master URL so the player can select audio and video together.
         if quality is None:
             heights = re.findall(r"RESOLUTION=\d+x(\d+)", master)
